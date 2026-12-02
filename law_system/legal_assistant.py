@@ -51,7 +51,7 @@ context = "\n\n".join(case_blocks)
 
 system_prompt = (
     "你是一个法律信息检索助手。请根据下面检索到的相似判例，为用户的情况提供参考建议，"
-    "输出相似案例完整的事实，理由，辩论焦点，和判决结果。"
+    f"输出{TOP_K}个相似案例完整的事实，理由，辩论焦点，和判决结果。"
     "只能依据提供的案例内容作答，不要编造法律条文或事实。"
     "请在回答开头声明：本回答仅供参考，不构成正式法律意见，具体问题请咨询专业律师。\n\n"
     f"检索到的相似判例：\n{context}"
@@ -70,9 +70,9 @@ model.eval()
 inputs = tokenizer.apply_chat_template(
     messages, add_generation_prompt=True, return_tensors="pt", return_dict=True,
 )
-print("Generating (CPU -- this can take a few minutes)...")
+print("Generating (CPU -- this can take 5 to 7 minutes)...")
 with torch.no_grad():
-    output = model.generate(**inputs, max_new_tokens=512, do_sample=True)
+    output = model.generate(**inputs, max_new_tokens=128000, do_sample=True)
 
 reply = tokenizer.decode(output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True)
 
@@ -82,5 +82,5 @@ print("=" * 60)
 print("\n【检索到的相似案例】")
 for n, m in enumerate(hits, 1):
     print(f"  {n}. {m.get('标题','')}（{m.get('案号','')}）")
-print("\n【AI 参考建议】")
+print("\n【参考建议】")
 print(reply)

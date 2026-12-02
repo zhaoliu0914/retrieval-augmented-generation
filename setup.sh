@@ -51,6 +51,7 @@ pip install torch==2.2.2
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 pip install huggingface_hub==0.36.2
+pip install flask
 pip install "transformers==4.46.3" "numpy==1.26.4" "faiss-cpu==1.8.0.post1" "trl==0.12.2" "peft==0.13.2" "accelerate==1.1.1" "datasets==3.1.0" "pyarrow==15.0.2" "pandas==2.2.3"
 
 

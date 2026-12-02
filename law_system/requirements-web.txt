@@ -1,0 +1,6 @@
+# Adds a web server to your law_system. Flask is pure Python (no compiled wheels),
+# so it installs cleanly on your Mac. Everything else is already in your env.
+#
+# In your law_system venv:
+#     pip install flask
+flask>=3.0

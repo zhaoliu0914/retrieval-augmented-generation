@@ -1,14 +1,8 @@
-# Chinese legal case-search demo (RAG)
+# Web page for your legal case-search demo
 
-A working demo of the law system you described: a user types a situation in
-Chinese, and the system finds similar past verdicts and returns reference
-suggestions plus the older cases. It's RAG over your own CSV of court verdicts,
-using a Chinese embedder for retrieval and a Chinese LLM for suggestions — all on
-CPU, all offline once set up.
-
-> ⚠️ This is a learning demo. Its output is for reference only, is **not legal
-> advice**, and a real system needs a stronger model, careful evaluation, and a
-> lawyer reviewing anything consequential.
+Turns your command-line `legal_assistant.py` into a ChatGPT-style web page: a box
+to type a situation, and a page that shows the similar cases and the AI
+suggestions. Runs locally on your Mac, fully offline.
 
 ---
 
@@ -16,103 +10,101 @@ CPU, all offline once set up.
 
 | File | What it is |
 |------|-----------|
-| `requirements-law.txt` | Confirms your env + lists the two models to download |
-| `embed_zh.py`          | Chinese embedder (bge-small-zh-v1.5) |
-| `build_index.py`       | Step 1 — read your CSVs, embed every case, save the index |
-| `search_cases.py`      | Step 2 — type a situation → get similar cases (no LLM) |
-| `legal_assistant.py`   | Step 3 — similar cases + AI suggestions (the full demo) |
+| `app.py`               | The web server (wraps your existing RAG pipeline) |
+| `templates/index.html` | The chat-style web page (self-contained, no internet) |
+| `requirements-web.txt` | One new package: Flask |
 
 ---
 
 ## Setup
 
-Reuse your fine-tuning environment (no new packages needed — no FAISS, so no
-segfault):
+Both files go **inside your existing `law_system` folder** — the one that already
+has `embed_zh.py`, `law_embeddings.npy`, and `law_metadata.json` — because the
+server reuses all of those.
 
-```bash
-cd ~/Projects/fine-tuning && source .venv/bin/activate
-# put this kit's files in a folder
-mkdir data        # <-- put your verdict CSV files in here
+```
+law_system/
+├── embed_zh.py            (you have this)
+├── law_embeddings.npy     (you have this — 920K vectors)
+├── law_metadata.json      (you have this)
+├── app.py                 (NEW — put here)
+└── templates/
+    └── index.html         (NEW — put here, inside a "templates" folder)
 ```
 
-Download the two models once. **In China, use ModelScope (no VPN):**
+Then, in your law_system virtual environment:
 
 ```bash
-pip install modelscope
-python -c "from modelscope import snapshot_download; print(snapshot_download('BAAI/bge-small-zh-v1.5')); print(snapshot_download('Qwen/Qwen2.5-1.5B-Instruct'))"
+pip install flask
 ```
 
-ModelScope prints a local folder path for each model. Either:
-- paste those paths into `EMBED_MODEL` (in `embed_zh.py`) and `LLM_ID`
-  (in `legal_assistant.py`), **or**
-- download the same ids via Hugging Face with a VPN, and the default ids work
-  with your usual `HF_HUB_OFFLINE=1`.
+Open `app.py` and set `LLM_ID` to the **same value** you used in
+`legal_assistant.py` (the Hugging Face id, or your local ModelScope path).
 
 ---
 
 ## Run it
 
 ```bash
-python build_index.py       # reads ./data/*.csv, embeds all cases, saves the index
-python search_cases.py      # type a situation -> see similar cases (fast)
-python legal_assistant.py   # similar cases + AI suggestions (slower, uses the LLM)
+python app.py
 ```
 
-Edit the `SITUATION` variable at the top of the last two scripts to try different
-queries (or wrap it in `input()` for interactive use).
+Wait for it to print `Model ready. Starting web server...` (loading the index +
+model takes a minute), then open your browser to:
+
+```
+http://127.0.0.1:5000
+```
+
+Type a situation, press 发送 (or Ctrl/Cmd+Enter). You'll see:
+1. **Similar cases in a few seconds** (retrieval is fast).
+2. **AI suggestions after 5–7 minutes**, with a live timer so you know it's
+   working — the same CPU generation time as your command line, just shown nicely.
 
 ---
 
-## How it maps to your CSV
+## How it works
 
-Your columns: `标题, 案号, 法院, 文书类型, 案件类型, 审理程序, 判决时间, 发布时间,
-受理时间, 案例级别, 法院级别, 案由, 省, 市, 判决年份, 判决结果, 法条, 文书内容`.
+```
+   Browser (index.html)                 Server (app.py)
+   ─────────────────────                ───────────────────────────────
+   type situation  ──POST /api/search──►  retrieve() → top-k cases      (fast)
+   show cases      ◄────── JSON ────────
+   show spinner    ──POST /api/suggest─►  retrieve() + Qwen2.5.generate (5-7 min)
+   show answer     ◄────── JSON ────────
+```
 
-- **Embedded for search:** `标题` + `案由` + `文书内容` (the facts). This is what
-  gets matched against the user's situation.
-- **Kept as metadata** (shown in results, fed to the LLM): `标题, 案号, 法院,
-  案由, 判决结果, 法条, 判决年份, 省, 市`, plus a 300-char snippet of `文书内容`.
+The key design point: your model and the 920K-vector index load **once** when the
+server starts, then every request reuses them — so the web version avoids the
+per-run reload your CLI did. The browser page talks to the server over simple
+JSON; nothing leaves your machine.
 
-Two Chinese-CSV gotchas handled for you in `build_index.py`:
-- **Encoding** — tries UTF-8 then GB18030 (many government exports are GB18030).
-- **Field size** — `文书内容` is huge, so Python's CSV field limit is raised.
+Splitting into two requests (`/api/search` fast, `/api/suggest` slow) is what lets
+the cases appear immediately instead of making you stare at a blank screen for
+seven minutes.
 
 ---
 
-## How it works (recap of everything you've learned)
+## Notes & limits
 
-```
-  user's situation (Chinese)
-          │  embed (bge-zh, with query prefix)
-          ▼
-   query vector ──► cosine similarity vs all case vectors (numpy)
-          │
-          ▼  top-k similar verdicts
-   retrieved cases ──► pasted into a Chinese prompt as context
-          │
-          ▼  Qwen2.5 reads cases + situation
-   suggestions + case summaries (grounded in the retrieved verdicts)
-```
-
-It's the RAG pattern you built before, now in Chinese and over real data:
-retrieval with a Chinese embedder, generation with a Chinese LLM, weights
-untouched, knowledge living in your CSV files.
+- **Single-user local demo.** The Flask development server is meant for one user
+  on your own machine — don't expose it to the internet as-is.
+- **Memory:** the server holds the index + model in RAM the whole time. If it's
+  tight, change `np.load("law_embeddings.npy")` to
+  `np.load("law_embeddings.npy", mmap_mode="r")` in `app.py` — that reads vectors
+  from disk instead of RAM (first query slightly slower, much less memory).
+- **Still not legal advice.** The page shows the disclaimer, and the model is told
+  to repeat it. Keep that framing.
 
 ---
 
-## Making it better (next steps)
+## Nice next steps
 
-1. **Chunking.** Right now each verdict is embedded as one (truncated) vector.
-   Long verdicts lose their tail. The production move is to split each `文书内容`
-   into ~300-character passages, embed each, and retrieve at the passage level —
-   so a match points to the exact relevant paragraph, which also gives better
-   citations.
-2. **Metadata filtering.** Let the user restrict by `案由` (case type), `省`
-   (province), or `判决年份` (year) before the similarity search — filter the
-   metadata list, then score only those rows.
-3. **A stronger model.** Qwen2.5-1.5B is small. On a GPU box you'd use
-   Qwen2.5-7B or larger for more reliable suggestions; the code is the same
-   one-line `LLM_ID` swap.
-4. **Scale + speed.** At tens of thousands of verdicts, numpy is still fine; at
-   hundreds of thousands, move retrieval to a vector database (FAISS on your
-   WSL2 box, or a server like Qdrant) — the shape stays identical.
+1. **Streaming answers.** Right now you wait 5–7 min then see the whole reply. The
+   ChatGPT feel comes from *streaming* tokens as they're generated
+   (`TextIteratorStreamer` + server-sent events). It's a bigger change — ask me
+   and I'll build it.
+2. **Filters.** Add dropdowns for `案由` / `省` / `判决年份` that narrow the search
+   before ranking (filter the metadata, then score only those rows).
+3. **A faster model or box.** On your WSL2 / GPU machine, Qwen2.5-7B replies in
+   seconds — same code, one-line `LLM_ID` change — and the wait problem disappears.

@@ -12,3 +12,5 @@ vector_database/nimbus_db
 law_system/data/*
 law_system/law_embeddings.npy
 law_system/law_metadata.json
+law_system/law_embeddings.npy.backup
+law_system/law_metadata.json.backup

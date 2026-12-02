@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>法律案例检索助手</title>
+<style>
+  :root { --bg:#f7f7f8; --panel:#fff; --ink:#1f2328; --muted:#6b7280;
+          --line:#e5e7eb; --accent:#2563eb; --accent-ink:#fff; --user:#eef2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+         line-height:1.7; }
+  header { background:var(--panel); border-bottom:1px solid var(--line);
+           padding:14px 16px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; font-weight:600; margin:0; }
+  header p { margin:3px 0 0; font-size:12px; color:var(--muted); }
+  main { max-width:760px; margin:0 auto; padding:20px 16px 140px; }
+  .msg { margin:18px 0; }
+  .user-row { display:flex; justify-content:flex-end; }
+  .user-bubble { background:var(--user); border:1px solid #dfe3ff; border-radius:14px;
+                 padding:10px 14px; max-width:85%; white-space:pre-wrap; }
+  .bot { background:var(--panel); border:1px solid var(--line); border-radius:14px;
+         padding:4px 16px; }
+  .section-title { font-size:13px; color:var(--muted); font-weight:600;
+                   margin:14px 0 8px; }
+  .case { border:1px solid var(--line); border-radius:10px; padding:10px 12px;
+          margin:8px 0; background:#fcfcfd; }
+  .case .t { font-weight:600; font-size:14px; margin-bottom:4px; }
+  .case .meta { font-size:12px; color:var(--muted); }
+  .score { float:right; font-size:11px; color:var(--accent); }
+  .bot h3 { font-size:15px; margin:14px 0 6px; }
+  .bot h4 { font-size:14px; margin:12px 0 4px; }
+  .bot p { margin:6px 0; }
+  .bot ul,.bot ol { margin:6px 0; padding-left:22px; }
+  .spinner { display:inline-block; width:14px; height:14px; border:2px solid var(--line);
+             border-top-color:var(--accent); border-radius:50%; vertical-align:-2px;
+             animation:spin 0.8s linear infinite; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .waiting { color:var(--muted); font-size:13px; }
+  footer { position:fixed; bottom:0; left:0; right:0; background:var(--bg);
+           border-top:1px solid var(--line); padding:12px 16px; }
+  .input-wrap { max-width:760px; margin:0 auto; display:flex; gap:8px; }
+  textarea { flex:1; resize:none; border:1px solid var(--line); border-radius:12px;
+             padding:11px 13px; font:inherit; min-height:48px; max-height:140px;
+             background:var(--panel); }
+  button { background:var(--accent); color:var(--accent-ink); border:none;
+           border-radius:12px; padding:0 20px; font:inherit; font-weight:600;
+           cursor:pointer; }
+  button:disabled { opacity:0.5; cursor:not-allowed; }
+  .hint { max-width:760px; margin:6px auto 0; font-size:11px; color:var(--muted);
+          text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>法律案例检索助手</h1>
+  <p>输入您的情况，系统会检索相似判例并给出参考建议 · 本工具仅供参考，不构成法律意见</p>
+</header>
+
+<main id="chat"></main>
+
+<footer>
+  <div class="input-wrap">
+    <textarea id="box" placeholder="请描述您的情况，例如：我朋友向我借了5万元但没有写借条，现在不还……"></textarea>
+    <button id="send">发送</button>
+  </div>
+  <div class="hint">生成建议使用本地 CPU 推理，通常需要 5–7 分钟，请耐心等待</div>
+</footer>
+
+<script>
+const chat = document.getElementById('chat');
+const box = document.getElementById('box');
+const send = document.getElementById('send');
+
+function el(html){ const d=document.createElement('div'); d.innerHTML=html; return d.firstElementChild; }
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function inline(s){ return s.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>'); }
+
+function renderMarkdown(md){
+  const lines = esc(md).split('\n'); let html=''; let list=null;
+  const close=()=>{ if(list){ html+='</'+list+'>'; list=null; } };
+  for(let raw of lines){
+    const line = raw.replace(/\s+$/,''); let m;
+    if(/^#{3,4}\s+/.test(line)){ close(); const t=line.replace(/^#+\s+/,''); html+=(line.startsWith('####')?'<h4>':'<h3>')+inline(t)+(line.startsWith('####')?'</h4>':'</h3>'); continue; }
+    if(/^##\s+/.test(line)){ close(); html+='<h3>'+inline(line.replace(/^##\s+/,''))+'</h3>'; continue; }
+    if(m=line.match(/^\s*[-*]\s+(.*)/)){ if(list!=='ul'){close(); html+='<ul>'; list='ul';} html+='<li>'+inline(m[1])+'</li>'; continue; }
+    if(m=line.match(/^\s*\d+\.\s+(.*)/)){ if(list!=='ol'){close(); html+='<ol>'; list='ol';} html+='<li>'+inline(m[1])+'</li>'; continue; }
+    if(line.trim()===''){ close(); continue; }
+    close(); html+='<p>'+inline(line)+'</p>';
+  }
+  close(); return html;
+}
+
+function scrollDown(){ window.scrollTo(0, document.body.scrollHeight); }
+
+async function ask(){
+  const situation = box.value.trim();
+  if(!situation) return;
+  send.disabled = true; box.value='';
+
+  chat.appendChild(el(`<div class="msg user-row"><div class="user-bubble">${esc(situation)}</div></div>`));
+  const bot = el(`<div class="msg bot"></div>`);
+  chat.appendChild(bot); scrollDown();
+
+  // Stage 1: similar cases (fast)
+  const casesTitle = el(`<div class="section-title"><span class="spinner"></span>正在检索相似案例…</div>`);
+  bot.appendChild(casesTitle); scrollDown();
+  try {
+    const r = await fetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({situation})});
+    const data = await r.json();
+    casesTitle.innerHTML = '检索到的相似案例';
+    for(const c of data.cases){
+      bot.appendChild(el(`<div class="case"><span class="score">相似度 ${c.score}</span>
+        <div class="t">${esc(c['标题']||'')}</div>
+        <div class="meta">案号：${esc(c['案号']||'')} ｜ 法院：${esc(c['法院']||'')}</div>
+        <div class="meta">案由：${esc(c['案由']||'')} ｜ 判决结果：${esc(c['判决结果']||'')}</div></div>`));
+    }
+  } catch(e){ casesTitle.innerHTML = '检索失败：'+esc(String(e)); send.disabled=false; return; }
+  scrollDown();
+
+  // Stage 2: AI suggestions (slow) -- show a live elapsed timer
+  const sugTitle = el(`<div class="section-title">参考建议</div>`);
+  const wait = el(`<div class="waiting"><span class="spinner"></span>正在生成建议（本地 CPU，约 5–7 分钟）… <span id="t">0</span> 秒</div>`);
+  bot.appendChild(sugTitle); bot.appendChild(wait); scrollDown();
+  let secs=0; const timer=setInterval(()=>{ secs++; const t=wait.querySelector('#t'); if(t) t.textContent=secs; },1000);
+
+  try {
+    const r = await fetch('/api/suggest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({situation})});
+    const data = await r.json();
+    clearInterval(timer); wait.remove();
+    bot.appendChild(el(`<div>${renderMarkdown(data.suggestions||'')}</div>`));
+  } catch(e){ clearInterval(timer); wait.innerHTML='生成失败：'+esc(String(e)); }
+  send.disabled=false; scrollDown();
+}
+
+send.addEventListener('click', ask);
+box.addEventListener('keydown', e=>{ if(e.key==='Enter' && (e.metaKey||e.ctrlKey)) ask(); });
+</script>
+</body>
+</html>

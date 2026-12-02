@@ -30,7 +30,7 @@ META_FIELDS = ["标题", "案号", "法院", "案件类型", "审理程序", "�
 
 def read_all_rows():
     rows = []
-    paths = sorted(glob.glob(os.path.join(DATA_DIR, "202411.csv")))
+    paths = sorted(glob.glob(os.path.join(DATA_DIR, "*.csv")))
     if not paths:
         print(f"No CSV files found in {DATA_DIR}/ -- put your verdict CSVs there.")
         sys.exit(1)
