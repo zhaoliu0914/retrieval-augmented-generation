@@ -14,12 +14,17 @@ hf auth login --force
 
 hf auth whoami
 
+# mirror
+export HF_ENDPOINT=https://hf-mirror.com
+
 # download a model
 hf download google/gemma-3-270m-it
 hf download HuggingFaceTB/SmolLM2-135M-Instruct
 hf download HuggingFaceTB/SmolLM2-1.7B-Instruct
 hf download meta-llama/Llama-3.2-1B-Instruct
 hf download Qwen/Qwen2.5-1.5B-Instruct
+
+hf download Qwen/Qwen2-VL-2B-Instruct
 
 hf download Qwen/Qwen2.5-3B-Instruct
 hf download deepseek-ai/DeepSeek-R1-Distill-Qwen-14B
@@ -53,5 +58,5 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install huggingface_hub==0.36.2
 pip install flask
 pip install "transformers==4.46.3" "numpy==1.26.4" "faiss-cpu==1.8.0.post1" "trl==0.12.2" "peft==0.13.2" "accelerate==1.1.1" "datasets==3.1.0" "pyarrow==15.0.2" "pandas==2.2.3"
-
+pip install "Pillow==10.4.0"
 

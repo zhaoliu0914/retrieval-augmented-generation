@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>作业批改助手</title>
+<style>
+  :root { --bg:#f7f7f8; --panel:#fff; --ink:#1f2328; --muted:#6b7280; --line:#e5e7eb;
+          --accent:#2563eb; --ok:#059669; --bad:#dc2626; --ok-bg:#ecfdf5; --bad-bg:#fef2f2; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; line-height:1.7; }
+  header { background:var(--panel); border-bottom:1px solid var(--line); padding:14px 16px; }
+  header h1 { font-size:17px; font-weight:600; margin:0; }
+  header p { margin:3px 0 0; font-size:12px; color:var(--muted); }
+  main { max-width:720px; margin:0 auto; padding:22px 16px 60px; }
+  .uploader { display:block; background:var(--panel); border:2px dashed var(--line); border-radius:14px;
+              padding:26px; text-align:center; cursor:pointer; transition:border-color .15s; }
+  .uploader:hover { border-color:var(--accent); }
+  .uploader input { display:none; }
+  .uploader .big { font-size:15px; font-weight:500; }
+  .uploader .small { font-size:12px; color:var(--muted); margin-top:4px; }
+  #preview { display:none; margin:16px 0; text-align:center; }
+  #preview img { max-width:100%; border:1px solid var(--line); border-radius:12px; }
+  .btn { display:block; width:100%; margin-top:14px; background:var(--accent); color:#fff;
+         border:none; border-radius:12px; padding:13px; font:inherit; font-weight:600; cursor:pointer; }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
+  .waiting { margin-top:16px; color:var(--muted); font-size:14px; text-align:center; }
+  .spinner { display:inline-block; width:15px; height:15px; border:2px solid var(--line);
+             border-top-color:var(--accent); border-radius:50%; vertical-align:-3px;
+             animation:spin .8s linear infinite; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .summary { margin:20px 0 10px; font-size:16px; font-weight:600; }
+  table { width:100%; border-collapse:collapse; background:var(--panel);
+          border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th,td { padding:9px 12px; text-align:left; font-size:14px; border-bottom:1px solid var(--line); }
+  th { background:#fafafa; font-weight:600; font-size:12px; color:var(--muted); }
+  tr:last-child td { border-bottom:none; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  tr.okrow { background:var(--ok-bg); } tr.badrow { background:var(--bad-bg); }
+  details { margin-top:16px; font-size:13px; color:var(--muted); }
+  details pre { white-space:pre-wrap; background:var(--panel); border:1px solid var(--line);
+                border-radius:10px; padding:10px; }
+  .note { font-size:12px; color:var(--muted); margin-top:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>作业批改助手</h1>
+  <p>上传一张数学作业照片，系统自动识别并批改 · 小模型可能偶有误读，请人工复核</p>
+</header>
+
+<main>
+  <label class="uploader" id="drop">
+    <input type="file" id="file" accept="image/*">
+    <div class="big">点击选择作业图片</div>
+    <div class="small">支持 JPG / PNG，建议裁剪成单个区块更准确</div>
+  </label>
+
+  <div id="preview"><img id="previmg" alt="preview"></div>
+  <button class="btn" id="grade" disabled>批改</button>
+
+  <div id="out"></div>
+</main>
+
+<script>
+const fileInput = document.getElementById('file');
+const drop = document.getElementById('drop');
+const preview = document.getElementById('preview');
+const previmg = document.getElementById('previmg');
+const gradeBtn = document.getElementById('grade');
+const out = document.getElementById('out');
+let chosen = null;
+
+fileInput.addEventListener('change', e => {
+  chosen = e.target.files[0] || null;
+  if(chosen){
+    previmg.src = URL.createObjectURL(chosen);
+    preview.style.display = 'block';
+    gradeBtn.disabled = false;
+    out.innerHTML = '';
+  }
+});
+
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+gradeBtn.addEventListener('click', async () => {
+  if(!chosen) return;
+  gradeBtn.disabled = true; fileInput.disabled = true;
+  out.innerHTML = `<div class="waiting"><span class="spinner"></span>正在批改（本地 CPU，约几分钟）… <span id="t">0</span> 秒</div>`;
+  let secs=0; const timer=setInterval(()=>{ secs++; const t=document.getElementById('t'); if(t)t.textContent=secs; },1000);
+
+  const fd = new FormData(); fd.append('image', chosen);
+  try {
+    const r = await fetch('/api/grade', { method:'POST', body:fd });
+    const d = await r.json();
+    clearInterval(timer);
+    if(d.error){ out.innerHTML = `<div class="waiting">出错了：${esc(d.error)}</div>`; }
+    else { renderResult(d); }
+  } catch(e){
+    clearInterval(timer);
+    out.innerHTML = `<div class="waiting">批改失败：${esc(String(e))}</div>`;
+  }
+  gradeBtn.disabled = false; fileInput.disabled = false;
+});
+
+function renderResult(d){
+  let rows = '';
+  for(const r of d.results){
+    const mark = r.ok ? '<span class="ok">✓ 正确</span>'
+                      : `<span class="bad">✗ 正确答案 ${r.truth}</span>`;
+    rows += `<tr class="${r.ok?'okrow':'badrow'}"><td>${esc(r.expr)}</td><td>${esc(r.student)}</td><td>${mark}</td></tr>`;
+  }
+  out.innerHTML = `
+    <div class="summary">共 ${d.total} 题 · 正确 ${d.correct} · 错误 ${d.wrong} · 正确率 ${d.rate}%</div>
+    <table><thead><tr><th>算式</th><th>学生答案</th><th>批改</th></tr></thead><tbody>${rows}</tbody></table>
+    <details><summary>查看模型识别的原始内容（用于核对）</summary><pre>${esc(d.raw)}</pre></details>
+    <div class="note">提示：识别由本地小模型完成，个别数字可能读错或漏读，请对照上方图片人工复核。</div>`;
+}
+</script>
+</body>
+</html>

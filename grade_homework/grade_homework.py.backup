@@ -1,0 +1,100 @@
+"""
+Grade handwritten math homework from an image (single-pass).
+
+Best for grading ONE cropped section at a time (fast). The key fix over the first
+version: a FAITHFUL-TRANSCRIPTION prompt. Small VLMs tend to "autocorrect" a
+student's wrong answer to the right one (their language prior overrides their
+eyes). The prompt below insists on copying exactly what is written -- even if
+wrong -- and uses a wrong-answer example to drive it home.
+
+(If you ever feed a FULL dense sheet and it stops early, crop it into sections
+like you're doing now, and grade each one.)
+
+Run:  python grade_homework.py
+"""
+
+import os
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+import re
+import torch
+from PIL import Image
+from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
+
+MODEL_ID = "Qwen/Qwen2-VL-2B-Instruct"
+IMAGE_PATH = "homework.png"
+MAX_SIDE = 1600                 # a bit higher so 56 vs 46 is legible
+
+PROMPT = (
+    "这是一张小学数学作业。请逐行识别图中每一道算式以及学生手写的答案。"
+    "要求："
+    "1）严格按照学生手写的内容转录答案，即使答案在数学上是错误的，也要原样记录，"
+    "绝对不要自己计算或纠正答案；"
+    "2）识别图中出现的所有题目，不要遗漏任何一行；"
+    "3）按“算式=学生答案”的格式输出，每题一行，不要输出任何其他文字。"
+    "例如：76-38=114"
+)
+
+# --- Load image, downscale only if huge ---
+img = Image.open(IMAGE_PATH).convert("RGB")
+w, h = img.size
+if max(w, h) > MAX_SIDE:
+    s = MAX_SIDE / max(w, h)
+    img = img.resize((int(w * s), int(h * s)))
+
+print("Loading Qwen2-VL-2B (CPU, float32)...")
+model = Qwen2VLForConditionalGeneration.from_pretrained(MODEL_ID, torch_dtype=torch.float32)
+model.eval()
+processor = AutoProcessor.from_pretrained(MODEL_ID, max_pixels=1280 * 1280)
+
+messages = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": PROMPT}]}]
+text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+inputs = processor(text=[text], images=[img], return_tensors="pt")
+
+print("Reading the image... (a few minutes on CPU)")
+with torch.no_grad():
+    out = model.generate(**inputs, max_new_tokens=512, do_sample=False)
+reply = processor.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0]
+
+print("\n=== What the model read (check this!) ===")
+print(reply)
+
+
+def normalize(s):
+    return s.translate(str.maketrans("０１２３４５６７８９＝＋－×", "0123456789=+-*"))
+
+
+def eval_expr(expr):
+    nums = re.findall(r"\d+", expr)
+    ops = re.findall(r"[+\-]", expr)
+    if not nums:
+        return None
+    total = int(nums[0])
+    for op, n in zip(ops, nums[1:]):
+        total = total + int(n) if op == "+" else total - int(n)
+    return total
+
+
+print("\n=== Grading ===")
+correct = wrong = 0
+for line in reply.splitlines():
+    line = normalize(line.strip())
+    if "=" not in line:
+        continue
+    left, right = line.split("=", 1)
+    student = re.findall(r"\d+", right)
+    truth = eval_expr(left)
+    if not student or truth is None:
+        continue
+    student = int(student[0])
+    ok = (student == truth)
+    mark = "✓" if ok else f"✗  正确答案 = {truth}"
+    print(f"  {left.strip()} = {student}    {mark}")
+    correct += ok
+    wrong += (not ok)
+
+total = correct + wrong
+print(f"\n结果：共 {total} 题，正确 {correct} 题，错误 {wrong} 题。")
+if total:
+    print(f"正确率：{correct / total * 100:.0f}%")
